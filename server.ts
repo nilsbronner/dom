@@ -19,7 +19,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({ limit: "20mb" }));
 
   // --- Health ---
   app.get("/api/health", (_req, res) => {
@@ -150,6 +150,12 @@ async function startServer() {
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
+  });
+
+  // --- Doc scan (OCR date butoir) ---
+  app.post("/api/doc/scan", async (req, res) => {
+    const { default: handler } = await import("./api/doc/scan.js");
+    return handler(req as any, res as any);
   });
 
   // --- Vite dev middleware ---

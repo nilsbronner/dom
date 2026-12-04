@@ -12,7 +12,8 @@ import {
   Plus, Shield, ChevronLeft, Search, Users, CreditCard, Mail,
   Clock, FileText, AlertTriangle, CheckCircle, XCircle,
   Bell, BarChart3, RefreshCw, ExternalLink, Eye, EyeOff, Info,
-  Building2, Trash2, ChevronRight, Sparkles, X, Filter, Download, FolderOpen
+  Building2, Trash2, ChevronRight, Sparkles, X, Filter, Download, FolderOpen,
+  ScanLine, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -24,6 +25,7 @@ import { GoogleGenAI } from "@google/genai";
 import { loadAll, loadCached, saveDossier, deleteDossier as deleteDossierApi, saveBulk, getLastSync } from './services/dossierService';
 import { syncDocsChecklist, docsCompleteness, uploadFile, type DocsChecklist, type DossierFile, type Category } from './services/storageService';
 import { getCniStatus, getJustifStatus } from './services/docValidityService';
+import { scanDocDate, type DocScanType } from './services/docScanService';
 import ClientDocumentExplorer from './components/ClientDocumentExplorer';
 import ImportClientModal from './components/ImportClientModal';
 import TallyImportModal from './components/TallyImportModal';
@@ -561,6 +563,65 @@ export default function DomiciliationModule() {
 // --- Config Guide Component ---
 
 // --- Dashboard Component ---
+
+// --- Bouton Scanner (OCR Gemini) : lit la date butoir d'une pièce ---
+const ScannerButton: React.FC<{
+  docType: DocScanType;
+  onDetected: (dateIso: string, rawDetected: string, confidence: string) => void;
+  title?: string;
+}> = ({ docType, onDetected, title }) => {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    setNotice(null);
+    setScanning(true);
+    try {
+      const result = await scanDocDate(file, docType);
+      if (!result.date) {
+        setError('Aucune date trouvée sur le document');
+        return;
+      }
+      onDetected(result.date, result.rawDetected, result.confidence);
+      setNotice(`Détecté : ${result.rawDetected || result.date}${result.confidence === 'low' ? ' (confiance faible — vérifie)' : ''}`);
+      setTimeout(() => setNotice(null), 4000);
+    } catch (err: any) {
+      setError(err?.message || 'Erreur de scan');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  return (
+    <div className="mt-1">
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"
+        className="hidden"
+        onChange={handleFile}
+      />
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={scanning}
+        title={title || 'Scanner la date depuis une photo du document'}
+        className="inline-flex items-center gap-1.5 px-2 py-1 bg-brand-primary/10 hover:bg-brand-primary/20 border border-brand-primary/30 text-brand-primary text-[10px] font-bold rounded-md transition disabled:opacity-50"
+      >
+        {scanning ? <Loader2 className="w-3 h-3 animate-spin" /> : <ScanLine className="w-3 h-3" />}
+        {scanning ? 'Analyse…' : 'Scanner la date'}
+      </button>
+      {notice && <p className="text-[10px] text-emerald-400 mt-1">✓ {notice}</p>}
+      {error && <p className="text-[10px] text-rose-400 mt-1">✗ {error}</p>}
+    </div>
+  );
+};
 
 function Dashboard({ stats, dossiers, onNew, onImport, onTallyImport, onSelect, searchTerm, setSearchTerm, isSyncing, syncError, lastSync, onSync, onPull }: any) {
   const [viewClientOpen, setViewClientOpen] = useState(false);
@@ -1204,6 +1265,20 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                       onBlur={() => onSave(editDossier)}
                       className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
                     />
+                    <ScannerButton
+                      docType="cni"
+                      onDetected={(date) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            cniGerant: { ...(editDossier.docsMeta?.cniGerant || {}), dateExpiration: date },
+                          },
+                        };
+                        setEditDossier(updated);
+                        onSave(updated);
+                      }}
+                    />
                     {(() => {
                       const { status, daysUntil } = getCniStatus(editDossier.docsMeta?.cniGerant);
                       if (status === 'unknown') return null;
@@ -1235,6 +1310,20 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                       onBlur={() => onSave(editDossier)}
                       className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
                     />
+                    <ScannerButton
+                      docType="cni"
+                      onDetected={(date) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            cniBeneficiaires: { ...(editDossier.docsMeta?.cniBeneficiaires || {}), dateExpiration: date },
+                          },
+                        };
+                        setEditDossier(updated);
+                        onSave(updated);
+                      }}
+                    />
                     {(() => {
                       const { status, daysUntil } = getCniStatus(editDossier.docsMeta?.cniBeneficiaires);
                       if (status === 'unknown') return null;
@@ -1265,6 +1354,20 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                       }}
                       onBlur={() => onSave(editDossier)}
                       className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
+                    />
+                    <ScannerButton
+                      docType="justif"
+                      onDetected={(date) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            justifDomicileGerant: { ...(editDossier.docsMeta?.justifDomicileGerant || {}), dateDocument: date },
+                          },
+                        };
+                        setEditDossier(updated);
+                        onSave(updated);
+                      }}
                     />
                     {(() => {
                       const { status, monthsOld } = getJustifStatus(editDossier.docsMeta?.justifDomicileGerant);
