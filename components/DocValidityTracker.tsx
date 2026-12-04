@@ -11,10 +11,32 @@ import {
 } from '../services/docValidityService';
 import {
   AlertOctagon, Shield, CheckCircle, HelpCircle, AlertTriangle,
-  Mail, Loader2, Search, X, Copy, Check
+  Mail, Loader2, Search, X, Copy, Check, Calendar, Table as TableIcon
 } from 'lucide-react';
 
 type Filter = 'all' | 'expired' | 'expiring_soon' | 'unknown' | 'valid';
+type ViewMode = 'table' | 'agenda';
+
+type AgendaRow = {
+  dossier: DossierDomiciliation;
+  docKey: 'cniGerant' | 'cniBeneficiaires' | 'justifDomicileGerant';
+  docLabel: string;
+  status: DocStatus;
+  // Date de référence pour le tri : expiration (CNI) OU date limite TRACFIN (justif = dateDocument + 3 mois)
+  refDate: Date | null;
+  detail: string;
+};
+
+const DOC_LABELS: Record<AgendaRow['docKey'], string> = {
+  cniGerant: 'CNI gérant',
+  cniBeneficiaires: 'CNI bénéficiaire',
+  justifDomicileGerant: 'Justif. domicile',
+};
+
+const formatDateFR = (d: Date | null): string => {
+  if (!d) return '—';
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+};
 
 const STATUS_STYLE: Record<DocStatus, { bg: string; text: string; border: string; icon: React.ElementType; label: string }> = {
   valid:          { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/30', icon: CheckCircle,  label: 'OK' },
@@ -44,6 +66,7 @@ const DocValidityTracker: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [emailModal, setEmailModal] = useState<{ dossier: DossierDomiciliation; subject: string; body: string } | null>(null);
   const [copiedField, setCopiedField] = useState<'subject' | 'body' | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('table');
 
   useEffect(() => {
     (async () => {
@@ -76,6 +99,59 @@ const DocValidityTracker: React.FC = () => {
     const rank: Record<DocStatus, number> = { expired: 3, expiring_soon: 2, unknown: 1, valid: 0 };
     return [...filtered].sort((a, b) => rank[getDossierDocStatus(b).worst] - rank[getDossierDocStatus(a).worst]);
   }, [filtered]);
+
+  // Vue Agenda : une ligne par document, triée par date d'expiration réelle
+  const agendaRows = useMemo<AgendaRow[]>(() => {
+    const rows: AgendaRow[] = [];
+    for (const d of filtered) {
+      const m = d.docsMeta || {};
+      // CNI gérant
+      {
+        const { status, daysUntil } = getCniStatus(m.cniGerant);
+        if (filter === 'all' || filter === status) {
+          const refDate = m.cniGerant?.dateExpiration ? new Date(m.cniGerant.dateExpiration) : null;
+          const detail = status === 'unknown' ? 'Date non renseignée'
+            : status === 'expired' ? `Expirée depuis ${Math.abs(daysUntil!)}j`
+            : `Expire dans ${daysUntil}j`;
+          rows.push({ dossier: d, docKey: 'cniGerant', docLabel: DOC_LABELS.cniGerant, status, refDate, detail });
+        }
+      }
+      // CNI bénéficiaires
+      {
+        const { status, daysUntil } = getCniStatus(m.cniBeneficiaires);
+        if (filter === 'all' || filter === status) {
+          const refDate = m.cniBeneficiaires?.dateExpiration ? new Date(m.cniBeneficiaires.dateExpiration) : null;
+          const detail = status === 'unknown' ? 'Date non renseignée'
+            : status === 'expired' ? `Expirée depuis ${Math.abs(daysUntil!)}j`
+            : `Expire dans ${daysUntil}j`;
+          rows.push({ dossier: d, docKey: 'cniBeneficiaires', docLabel: DOC_LABELS.cniBeneficiaires, status, refDate, detail });
+        }
+      }
+      // Justif domicile → date limite = dateDocument + 3 mois
+      {
+        const { status, monthsOld } = getJustifStatus(m.justifDomicileGerant);
+        if (filter === 'all' || filter === status) {
+          let refDate: Date | null = null;
+          if (m.justifDomicileGerant?.dateDocument) {
+            const d0 = new Date(m.justifDomicileGerant.dateDocument);
+            refDate = new Date(d0.getTime() + 3 * 30.44 * 86400000);
+          }
+          const detail = status === 'unknown' ? 'Date non renseignée'
+            : status === 'expired' ? `Hors délai (${monthsOld!.toFixed(1)} mois)`
+            : status === 'expiring_soon' ? `À renouveler (${monthsOld!.toFixed(1)} mois)`
+            : `OK (${monthsOld!.toFixed(1)} mois)`;
+          rows.push({ dossier: d, docKey: 'justifDomicileGerant', docLabel: DOC_LABELS.justifDomicileGerant, status, refDate, detail });
+        }
+      }
+    }
+    // Tri chronologique : plus proche en premier. "unknown" (null) en dernier.
+    return rows.sort((a, b) => {
+      if (!a.refDate && !b.refDate) return 0;
+      if (!a.refDate) return 1;
+      if (!b.refDate) return -1;
+      return a.refDate.getTime() - b.refDate.getTime();
+    });
+  }, [filtered, filter]);
 
   const handleOpenEmail = (dossier: DossierDomiciliation) => {
     const email = buildRenewalEmail(dossier);
@@ -165,9 +241,26 @@ const DocValidityTracker: React.FC = () => {
         >
           Réinitialiser
         </button>
+        <div className="inline-flex rounded-lg border border-slate-700 bg-brand-light overflow-hidden">
+          <button
+            onClick={() => setViewMode('table')}
+            className={`px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition ${viewMode === 'table' ? 'bg-brand-primary text-brand-dark' : 'text-slate-300 hover:text-white'}`}
+          >
+            <TableIcon className="w-3.5 h-3.5" />
+            Tableau
+          </button>
+          <button
+            onClick={() => setViewMode('agenda')}
+            className={`px-3 py-2 text-xs font-bold flex items-center gap-1.5 transition ${viewMode === 'agenda' ? 'bg-brand-primary text-brand-dark' : 'text-slate-300 hover:text-white'}`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            Agenda
+          </button>
+        </div>
       </div>
 
-      {/* Tableau */}
+      {/* Vue Tableau */}
+      {viewMode === 'table' && (
       <div className="bg-brand-light rounded-xl border border-slate-700 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -226,6 +319,76 @@ const DocValidityTracker: React.FC = () => {
           </table>
         </div>
       </div>
+      )}
+
+      {/* Vue Agenda — liste chronologique des expirations */}
+      {viewMode === 'agenda' && (
+        <div className="bg-brand-light rounded-xl border border-slate-700 overflow-hidden">
+          <div className="px-4 py-3 bg-brand-dark/50 border-b border-slate-700">
+            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-300 flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-brand-primary" />
+              Agenda — prochaines échéances ({agendaRows.length})
+            </h3>
+            <p className="text-[10px] text-slate-400 mt-1">Trié chronologiquement. Les dates passées (expirées) apparaissent en haut.</p>
+          </div>
+          <div className="divide-y divide-slate-800">
+            {agendaRows.length === 0 && (
+              <div className="px-4 py-8 text-center text-slate-400 text-xs">
+                {loading ? 'Chargement…' : 'Aucune échéance correspondant au filtre.'}
+              </div>
+            )}
+            {agendaRows.map((row, i) => {
+              const s = STATUS_STYLE[row.status];
+              const Icon = s.icon;
+              const hasIssue = row.status === 'expired' || row.status === 'expiring_soon';
+              return (
+                <div
+                  key={`${row.dossier.id}-${row.docKey}-${i}`}
+                  className={`flex items-center gap-4 px-4 py-3 hover:bg-brand-dark/30 transition border-l-4 ${s.border.replace('border-', 'border-l-')}`}
+                >
+                  {/* Date butoir */}
+                  <div className="w-24 shrink-0 text-center">
+                    <div className={`text-xs font-black uppercase ${s.text}`}>{formatDateFR(row.refDate)}</div>
+                    <div className="text-[9px] text-slate-500 mt-0.5">Date butoir</div>
+                  </div>
+                  {/* Badge statut */}
+                  <div className="w-24 shrink-0">
+                    <span className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold border ${s.bg} ${s.text} ${s.border}`}>
+                      <Icon className="w-3 h-3" />
+                      {s.label}
+                    </span>
+                  </div>
+                  {/* Client + doc */}
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold text-white text-sm truncate">{row.dossier.raisonSociale}</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {row.docLabel} · {row.dossier.prenomGerant} {row.dossier.nomGerant}
+                    </div>
+                  </div>
+                  {/* Détail */}
+                  <div className="hidden md:block text-[11px] text-slate-400 w-40 text-right shrink-0">
+                    {row.detail}
+                  </div>
+                  {/* Action */}
+                  <div className="w-28 shrink-0 text-right">
+                    {hasIssue ? (
+                      <button
+                        onClick={() => handleOpenEmail(row.dossier)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-brand-primary text-brand-dark text-[11px] font-bold rounded-md hover:scale-105 transition"
+                      >
+                        <Mail className="w-3 h-3" />
+                        Relancer
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-slate-500">—</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Modal email de relance */}
       {emailModal && (
