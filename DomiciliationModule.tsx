@@ -1233,6 +1233,17 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                     onSave(updated);
                   }
                 }}
+                onDateDetected={(target, dateIso) => {
+                  const updated = {
+                    ...editDossier,
+                    docsMeta: {
+                      ...(editDossier.docsMeta || {}),
+                      [target]: { ...(editDossier.docsMeta?.[target] || {}), [target === 'justifDomicileGerant' ? 'dateDocument' : 'dateExpiration']: dateIso },
+                    },
+                  };
+                  setEditDossier(updated);
+                  onSave(updated);
+                }}
               />
 
               {/* Dates de validité pour contrôle continu */}

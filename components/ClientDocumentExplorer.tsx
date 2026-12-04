@@ -14,20 +14,26 @@ import {
 } from '../services/storageService';
 import {
   Loader2, UploadCloud, File as FileIcon, CheckCircle, XCircle,
-  AlertTriangle, Eye, Trash2, Download, FolderOpen
+  AlertTriangle, Eye, Trash2, Download, FolderOpen, ScanLine
 } from 'lucide-react';
+import { scanDocDate } from '../services/docScanService';
 
 const CATEGORIES: Category[] = ["kyc", "statuts", "contrat", "comptable", "suivi"];
+
+export type ScanTargetKey = 'cniGerant' | 'cniBeneficiaires' | 'justifDomicileGerant';
 
 interface Props {
   dossierId: string;
   raisonSociale: string;
   onFilesChange?: (files: DossierFile[]) => void;
+  // Callback invoqué quand l'utilisateur choisit de scanner une pièce qu'il vient d'uploader.
+  // Le composant parent met à jour docsMeta avec la date détectée.
+  onDateDetected?: (target: ScanTargetKey, dateIso: string) => void;
 }
 
 type UploadState = { file: File; category: Category; status: 'pending' | 'uploading' | 'done' | 'error'; error?: string };
 
-const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onFilesChange }) => {
+const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onFilesChange, onDateDetected }) => {
   const [category, setCategory] = useState<Category>("kyc");
   const [queue, setQueue] = useState<UploadState[]>([]);
   const [storedFiles, setStoredFiles] = useState<DossierFile[]>([]);
@@ -35,6 +41,44 @@ const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onF
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewName, setPreviewName] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // File d'attente de pièces uploadées en catégorie KYC → à proposer pour scan auto
+  const [scanQueue, setScanQueue] = useState<File[]>([]);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+
+  const currentScanFile = scanQueue[0] || null;
+
+  const dismissCurrentScan = () => {
+    setScanQueue((q) => q.slice(1));
+    setScanError(null);
+    setScanNotice(null);
+  };
+
+  const runScanOnCurrent = async (target: ScanTargetKey) => {
+    if (!currentScanFile) return;
+    const docType = target === 'justifDomicileGerant' ? 'justif' : 'cni';
+    setScanBusy(true);
+    setScanError(null);
+    setScanNotice(null);
+    try {
+      const result = await scanDocDate(currentScanFile, docType);
+      if (!result.date) {
+        setScanError("Aucune date trouvée sur le document.");
+        return;
+      }
+      onDateDetected?.(target, result.date);
+      setScanNotice(`✓ ${result.rawDetected || result.date}${result.confidence === 'low' ? ' (confiance faible — vérifie)' : ''}`);
+      // Petite pause pour laisser lire la confirmation puis on passe au suivant
+      setTimeout(() => {
+        setScanBusy(false);
+        dismissCurrentScan();
+      }, 1500);
+    } catch (err: any) {
+      setScanError(err?.message || "Erreur de scan");
+      setScanBusy(false);
+    }
+  };
 
   const refresh = useCallback(async () => {
     if (!dossierId) return;
@@ -69,17 +113,27 @@ const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onF
   const removeFromQueue = (idx: number) => setQueue((prev) => prev.filter((_, i) => i !== idx));
 
   const handleUploadAll = async () => {
+    const newlyUploadedKycFiles: File[] = [];
     for (let i = 0; i < queue.length; i++) {
       if (queue[i].status === 'done') continue;
       setQueue((prev) => prev.map((q, idx) => (idx === i ? { ...q, status: 'uploading' } : q)));
       try {
         await uploadFile(dossierId, queue[i].category, queue[i].file);
         setQueue((prev) => prev.map((q, idx) => (idx === i ? { ...q, status: 'done' } : q)));
+        // Pièces KYC images/PDF → éligibles au scan OCR auto
+        if (queue[i].category === 'kyc' && onDateDetected) {
+          const mt = queue[i].file.type;
+          const scannable = mt.startsWith('image/') || mt === 'application/pdf';
+          if (scannable) newlyUploadedKycFiles.push(queue[i].file);
+        }
       } catch (err: any) {
         setQueue((prev) => prev.map((q, idx) => (idx === i ? { ...q, status: 'error', error: err.message } : q)));
       }
     }
     await refresh();
+    if (newlyUploadedKycFiles.length > 0) {
+      setScanQueue((prev) => [...prev, ...newlyUploadedKycFiles]);
+    }
   };
 
   const handlePreview = async (path: string, name: string) => {
@@ -280,6 +334,67 @@ const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onF
                   <a href={previewUrl} download={previewName} className="text-brand-primary underline mt-2 inline-block">Télécharger</a>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal : proposition de scan OCR auto après upload KYC */}
+      {currentScanFile && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-brand-dark/90 backdrop-blur-sm">
+          <div className="bg-brand-light border border-slate-700 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+            <div className="p-5 border-b border-slate-800 flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-brand-primary/15 border border-brand-primary/30 flex items-center justify-center shrink-0">
+                <ScanLine className="w-5 h-5 text-brand-primary" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-base font-black text-white">Scanner la date butoir ?</h3>
+                <p className="text-[11px] text-slate-400 mt-1 truncate" title={currentScanFile.name}>
+                  Pièce : {currentScanFile.name}
+                </p>
+                {scanQueue.length > 1 && (
+                  <p className="text-[10px] text-slate-500 mt-0.5">{scanQueue.length - 1} autre(s) pièce(s) après.</p>
+                )}
+              </div>
+            </div>
+            <div className="p-5 space-y-2">
+              <p className="text-[11px] text-slate-300 mb-2">À quel document correspond-elle ?</p>
+              {([
+                { key: 'cniGerant', label: 'CNI gérant', hint: 'Extrait la date d\'expiration' },
+                { key: 'cniBeneficiaires', label: 'CNI bénéficiaire', hint: 'Extrait la date d\'expiration' },
+                { key: 'justifDomicileGerant', label: 'Justif. domicile', hint: 'Extrait la date d\'émission' },
+              ] as { key: ScanTargetKey; label: string; hint: string }[]).map((t) => (
+                <button
+                  key={t.key}
+                  disabled={scanBusy}
+                  onClick={() => runScanOnCurrent(t.key)}
+                  className="w-full text-left px-3 py-2.5 bg-brand-dark border border-slate-700 hover:border-brand-primary/50 rounded-lg transition disabled:opacity-50 flex items-center justify-between gap-2"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-white">{t.label}</div>
+                    <div className="text-[10px] text-slate-400">{t.hint}</div>
+                  </div>
+                  {scanBusy ? <Loader2 className="w-4 h-4 animate-spin text-brand-primary" /> : <ScanLine className="w-4 h-4 text-slate-500" />}
+                </button>
+              ))}
+              {scanNotice && <p className="text-[11px] text-emerald-400 mt-2">{scanNotice}</p>}
+              {scanError && <p className="text-[11px] text-rose-400 mt-2">✗ {scanError}</p>}
+            </div>
+            <div className="p-4 border-t border-slate-800 flex justify-end gap-2">
+              <button
+                onClick={dismissCurrentScan}
+                disabled={scanBusy}
+                className="px-4 py-1.5 text-xs text-slate-300 hover:text-white rounded-md transition disabled:opacity-50"
+              >
+                Passer cette pièce
+              </button>
+              <button
+                onClick={() => setScanQueue([])}
+                disabled={scanBusy}
+                className="px-4 py-1.5 bg-slate-800 text-slate-200 text-xs font-bold rounded-md hover:bg-slate-700 transition disabled:opacity-50"
+              >
+                Ignorer tout
+              </button>
             </div>
           </div>
         </div>
