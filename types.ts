@@ -306,4 +306,24 @@ export interface DossierDomiciliation {
 
   // --- Source brute (réponses Tally complètes, 1 clé = 1 colonne) ---
   tallyAnswers?: Record<string, string>;
+
+  // --- Métadonnées validité documents (contrôle continu) ---
+  docsMeta?: DocsMeta;
+}
+
+export interface DocMeta {
+  dateExpiration?: string;   // ISO date, pour CNI
+  dateDocument?: string;      // ISO date, pour justif domicile (règle < 3 mois)
+  dateReception?: string;     // ISO date, date d'arrivée du doc dans l'app
+}
+
+export interface DocsMeta {
+  cniGerant?:              DocMeta;
+  cniBeneficiaires?:       DocMeta;
+  justifDomicileGerant?:   DocMeta;
+  kbis?:                   DocMeta;
+  statuts?:                DocMeta;
+  attestationCompta?:      DocMeta;
+  listeBeneficiaires?:     DocMeta;
+  contratSigne?:           DocMeta;
 }

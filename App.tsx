@@ -15,15 +15,17 @@ import EmailGenerator from './components/EmailGenerator';
 import AnnualUpdate from './components/AnnualUpdate';
 import SieGreffe from './components/SieGreffe';
 import DocumentManager from './components/DocumentManager';
+import DocValidityTracker from './components/DocValidityTracker';
 import DomiciliationModule from './DomiciliationModule';
 import ClientOnboardingForm from './src/components/ClientOnboardingForm';
-import { LayoutDashboard, ShieldCheck, Mail, FileText, RefreshCw, Building2, FolderOpen, Home } from 'lucide-react';
+import { LayoutDashboard, ShieldCheck, Mail, FileText, RefreshCw, Building2, FolderOpen, Home, Shield } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 enum Tab {
   DOCUMENTS = 'DOCUMENTS',
   RISK = 'RISK',
   QUARTERLY = 'QUARTERLY',
+  DOCVALIDITY = 'DOCVALIDITY',
   ANNUAL = 'ANNUAL',
   EMAIL = 'EMAIL',
   SIE = 'SIE',
@@ -157,13 +159,25 @@ const App: React.FC = () => {
           <button
             onClick={() => setActiveTab(Tab.QUARTERLY)}
             className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
-              activeTab === Tab.QUARTERLY 
-                ? 'bg-brand-primary text-brand-dark shadow-lg shadow-brand-primary/20 font-bold' 
+              activeTab === Tab.QUARTERLY
+                ? 'bg-brand-primary text-brand-dark shadow-lg shadow-brand-primary/20 font-bold'
                 : 'text-slate-300 hover:bg-brand-dark hover:text-white'
             }`}
           >
             <FileText className="w-5 h-5" />
             <span className="text-sm">Contrôle Trimestriel</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab(Tab.DOCVALIDITY)}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 ${
+              activeTab === Tab.DOCVALIDITY
+                ? 'bg-brand-primary text-brand-dark shadow-lg shadow-brand-primary/20 font-bold'
+                : 'text-slate-300 hover:bg-brand-dark hover:text-white'
+            }`}
+          >
+            <Shield className="w-5 h-5" />
+            <span className="text-sm">Contrôle Documents</span>
           </button>
 
           <button
@@ -216,6 +230,7 @@ const App: React.FC = () => {
               {activeTab === Tab.DOCUMENTS && "Gestion Documentaire & Conformité"}
               {activeTab === Tab.RISK && "Analyse des Risques TRACFIN"}
               {activeTab === Tab.QUARTERLY && "Suivi de Conformité"}
+              {activeTab === Tab.DOCVALIDITY && "Contrôle Continu des Documents"}
               {activeTab === Tab.ANNUAL && "Mise à Jour Annuelle"}
               {activeTab === Tab.EMAIL && "Communications Client"}
               {activeTab === Tab.SIE && "Export SIE / Greffe"}
@@ -225,6 +240,7 @@ const App: React.FC = () => {
               {activeTab === Tab.DOCUMENTS && "Analyse de complétude et classification automatique des pièces."}
               {activeTab === Tab.RISK && "Évaluation initiale et classification KYC."}
               {activeTab === Tab.QUARTERLY && "Revue périodique des dossiers et détection des anomalies."}
+              {activeTab === Tab.DOCVALIDITY && "Suivi auto de la validité CNI et justificatifs — relances intégrées."}
               {activeTab === Tab.ANNUAL && "Vérification des péremptions de documents."}
               {activeTab === Tab.EMAIL && "Génération automatique de courriers de relance."}
               {activeTab === Tab.SIE && "Préparation des données pour les organismes tiers."}
@@ -244,6 +260,7 @@ const App: React.FC = () => {
                 {activeTab === Tab.DOCUMENTS && <DocumentManager />}
                 {activeTab === Tab.RISK && <RiskAnalysis />}
                 {activeTab === Tab.QUARTERLY && <QuarterlyCheck />}
+                {activeTab === Tab.DOCVALIDITY && <DocValidityTracker />}
                 {activeTab === Tab.ANNUAL && <AnnualUpdate />}
                 {activeTab === Tab.EMAIL && <EmailGenerator />}
                 {activeTab === Tab.SIE && <SieGreffe />}

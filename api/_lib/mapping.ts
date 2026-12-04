@@ -44,6 +44,7 @@ export function toRow(d: any) {
     paiements:                    d.paiements,
     historique:                   d.historique,
     tally_answers:                d.tallyAnswers ?? null,
+    docs_meta:                    d.docsMeta ?? null,
   };
 }
 
@@ -91,5 +92,6 @@ export function fromRow(r: any) {
     paiements:                       r.paiements,
     historique:                      r.historique,
     tallyAnswers:                    r.tally_answers ?? undefined,
+    docsMeta:                        r.docs_meta ?? undefined,
   };
 }

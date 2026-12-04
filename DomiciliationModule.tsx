@@ -23,6 +23,7 @@ import {
 import { GoogleGenAI } from "@google/genai";
 import { loadAll, loadCached, saveDossier, deleteDossier as deleteDossierApi, saveBulk, getLastSync } from './services/dossierService';
 import { syncDocsChecklist, docsCompleteness, uploadFile, type DocsChecklist, type DossierFile, type Category } from './services/storageService';
+import { getCniStatus, getJustifStatus } from './services/docValidityService';
 import ClientDocumentExplorer from './components/ClientDocumentExplorer';
 import ImportClientModal from './components/ImportClientModal';
 import TallyImportModal from './components/TallyImportModal';
@@ -1162,7 +1163,6 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                 raisonSociale={editDossier.raisonSociale}
                 onFilesChange={(files: DossierFile[]) => {
                   const nextDocs = syncDocsChecklist(files, editDossier.docs as DocsChecklist);
-                  // Update only if something changed (additive)
                   const changed = (Object.keys(nextDocs) as (keyof DocsChecklist)[]).some(
                     (k) => nextDocs[k] !== (editDossier.docs as DocsChecklist)[k]
                   );
@@ -1173,6 +1173,116 @@ function FicheDossier({ dossier, onSave, onDelete, onBack }: any) {
                   }
                 }}
               />
+
+              {/* Dates de validité pour contrôle continu */}
+              <div className="mt-6 bg-brand-dark border border-slate-700 rounded-xl p-4 space-y-4">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-brand-primary" />
+                  <h5 className="text-xs font-bold text-slate-200 uppercase tracking-[0.2em]">Dates de validité (contrôle continu)</h5>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Remplis les dates pour que l'app te prévienne automatiquement avant expiration (onglet "Contrôle Documents").
+                </p>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* CNI gérant */}
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-300 uppercase mb-1">CNI gérant — expire le</label>
+                    <input
+                      type="date"
+                      value={editDossier.docsMeta?.cniGerant?.dateExpiration || ''}
+                      onChange={(e) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            cniGerant: { ...(editDossier.docsMeta?.cniGerant || {}), dateExpiration: e.target.value || undefined },
+                          },
+                        };
+                        setEditDossier(updated);
+                      }}
+                      onBlur={() => onSave(editDossier)}
+                      className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
+                    />
+                    {(() => {
+                      const { status, daysUntil } = getCniStatus(editDossier.docsMeta?.cniGerant);
+                      if (status === 'unknown') return null;
+                      const c = status === 'expired' ? 'text-rose-400' : status === 'expiring_soon' ? 'text-amber-400' : 'text-emerald-400';
+                      return (
+                        <p className={`text-[10px] mt-1 ${c}`}>
+                          {status === 'expired' ? `⚠ Expirée depuis ${Math.abs(daysUntil!)}j` : status === 'expiring_soon' ? `⚠ Expire dans ${daysUntil}j` : `✓ Valide (${daysUntil}j restants)`}
+                        </p>
+                      );
+                    })()}
+                  </div>
+
+                  {/* CNI bénéficiaires */}
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-300 uppercase mb-1">CNI BE — expire le</label>
+                    <input
+                      type="date"
+                      value={editDossier.docsMeta?.cniBeneficiaires?.dateExpiration || ''}
+                      onChange={(e) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            cniBeneficiaires: { ...(editDossier.docsMeta?.cniBeneficiaires || {}), dateExpiration: e.target.value || undefined },
+                          },
+                        };
+                        setEditDossier(updated);
+                      }}
+                      onBlur={() => onSave(editDossier)}
+                      className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
+                    />
+                    {(() => {
+                      const { status, daysUntil } = getCniStatus(editDossier.docsMeta?.cniBeneficiaires);
+                      if (status === 'unknown') return null;
+                      const c = status === 'expired' ? 'text-rose-400' : status === 'expiring_soon' ? 'text-amber-400' : 'text-emerald-400';
+                      return (
+                        <p className={`text-[10px] mt-1 ${c}`}>
+                          {status === 'expired' ? `⚠ Expirée depuis ${Math.abs(daysUntil!)}j` : status === 'expiring_soon' ? `⚠ Expire dans ${daysUntil}j` : `✓ Valide (${daysUntil}j restants)`}
+                        </p>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Justif domicile */}
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-300 uppercase mb-1">Justif. domicile — daté du</label>
+                    <input
+                      type="date"
+                      value={editDossier.docsMeta?.justifDomicileGerant?.dateDocument || ''}
+                      onChange={(e) => {
+                        const updated = {
+                          ...editDossier,
+                          docsMeta: {
+                            ...(editDossier.docsMeta || {}),
+                            justifDomicileGerant: { ...(editDossier.docsMeta?.justifDomicileGerant || {}), dateDocument: e.target.value || undefined },
+                          },
+                        };
+                        setEditDossier(updated);
+                      }}
+                      onBlur={() => onSave(editDossier)}
+                      className="w-full bg-brand-light border border-slate-700 text-white px-3 py-2 rounded-md text-sm"
+                    />
+                    {(() => {
+                      const { status, monthsOld } = getJustifStatus(editDossier.docsMeta?.justifDomicileGerant);
+                      if (status === 'unknown') return null;
+                      const c = status === 'expired' ? 'text-rose-400' : status === 'expiring_soon' ? 'text-amber-400' : 'text-emerald-400';
+                      return (
+                        <p className={`text-[10px] mt-1 ${c}`}>
+                          {status === 'expired' ? `⚠ Hors délai TRACFIN (${monthsOld!.toFixed(1)} mois)` : status === 'expiring_soon' ? `⚠ À renouveler (${monthsOld!.toFixed(1)} mois)` : `✓ Récent (${monthsOld!.toFixed(1)} mois)`}
+                        </p>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                <p className="text-[10px] text-slate-500 italic">
+                  Les autres pièces (Kbis, statuts, contrat, attestation compta, liste BE) n'ont pas de validité temporelle — pas de suivi d'expiration.
+                </p>
+              </div>
             </div>
           )}
 
