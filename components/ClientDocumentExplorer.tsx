@@ -146,6 +146,29 @@ const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onF
     }
   };
 
+  // Scan OCR sur un fichier DÉJÀ stocké dans Supabase (pas forcément uploadé dans cette session)
+  const handleScanStored = async (storedPath: string, storedName: string) => {
+    if (!onDateDetected) return;
+    try {
+      const url = await getSignedUrl(storedPath, 600);
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`Téléchargement échoué (${resp.status})`);
+      const blob = await resp.blob();
+      // Déduire le mime si Supabase ne le renvoie pas proprement
+      const guessedMime = blob.type
+        || (/\.pdf$/i.test(storedName) ? 'application/pdf'
+        : /\.jpe?g$/i.test(storedName) ? 'image/jpeg'
+        : /\.png$/i.test(storedName) ? 'image/png'
+        : /\.webp$/i.test(storedName) ? 'image/webp'
+        : /\.heic$/i.test(storedName) ? 'image/heic'
+        : '');
+      const file = new File([blob], storedName, { type: guessedMime });
+      setScanQueue((prev) => [...prev, file]);
+    } catch (err: any) {
+      alert("Erreur lors du téléchargement du fichier : " + (err?.message || err));
+    }
+  };
+
   const handleDelete = async (path: string, name: string) => {
     if (!confirm(`Supprimer définitivement « ${name} » ?`)) return;
     try {
@@ -287,6 +310,13 @@ const ClientDocumentExplorer: React.FC<Props> = ({ dossierId, raisonSociale, onF
                           </div>
                         </div>
                         <div className="flex items-center gap-0.5 ml-2">
+                          {cat === 'kyc' && onDateDetected && (/\.(pdf|jpe?g|png|webp|heic|heif)$/i.test(f.name)) && (
+                            <button
+                              onClick={() => handleScanStored(f.path, f.name)}
+                              className="p-1 text-slate-400 hover:text-brand-primary"
+                              title="Scanner la date butoir"
+                            ><ScanLine className="w-3.5 h-3.5" /></button>
+                          )}
                           <button
                             onClick={() => handlePreview(f.path, f.name)}
                             className="p-1 text-slate-400 hover:text-brand-primary"
