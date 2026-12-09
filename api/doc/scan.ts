@@ -10,14 +10,12 @@ const PROMPTS: Record<DocType, string> = {
   cni: `Tu analyses une carte nationale d'identité française (CNI, nouveau ou ancien format) ou un passeport.
 Extrais UNIQUEMENT la date d'expiration / de fin de validité du document (mention "Date d'expiration", "Valable jusqu'au", "Date of expiry", "Valid until").
 Attention : la CNI contient aussi une date de naissance et une date de délivrance — ne les confonds pas. Priorité à l'expiration.
-Réponds UNIQUEMENT en JSON strict : {"date":"YYYY-MM-DD","confidence":"high|medium|low","rawDetected":"texte exact de la date sur le document"}.
-Si tu ne trouves pas de date d'expiration claire, renvoie date="".`,
+Appelle l'outil renvoyer_date avec la date au format YYYY-MM-DD. Si tu ne trouves pas de date d'expiration claire, renvoie date="".`,
 
   justif: `Tu analyses un justificatif de domicile français (facture EDF/Engie/Orange/SFR/Free, quittance de loyer, taxe habitation, attestation d'assurance habitation, etc.).
 Extrais UNIQUEMENT la date d'émission du document (date de la facture / date d'édition / date du document).
 Ignore les dates de paiement, d'échéance, de période de consommation ou d'anciennes factures mentionnées.
-Réponds UNIQUEMENT en JSON strict : {"date":"YYYY-MM-DD","confidence":"high|medium|low","rawDetected":"texte exact de la date sur le document"}.
-Si tu ne trouves pas de date d'émission claire, renvoie date="".`,
+Appelle l'outil renvoyer_date avec la date au format YYYY-MM-DD. Si tu ne trouves pas de date d'émission claire, renvoie date="".`,
 };
 
 // Claude Vision accepte image/jpeg, image/png, image/gif, image/webp et application/pdf
@@ -68,7 +66,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const result = await anthropic.messages.create({
       model: "claude-haiku-5-5",
-      max_tokens: 300,
+      max_tokens: 400,
+      tools: [
+        {
+          name: "renvoyer_date",
+          description: "Renvoie la date extraite du document au format ISO.",
+          input_schema: {
+            type: "object",
+            properties: {
+              date: {
+                type: "string",
+                description: "Date au format YYYY-MM-DD, ou chaîne vide si introuvable.",
+              },
+              confidence: {
+                type: "string",
+                enum: ["high", "medium", "low"],
+                description: "Niveau de confiance de l'extraction.",
+              },
+              rawDetected: {
+                type: "string",
+                description: "Texte exact de la date tel qu'il apparaît sur le document.",
+              },
+            },
+            required: ["date", "confidence", "rawDetected"],
+          },
+        },
+      ],
+      tool_choice: { type: "tool", name: "renvoyer_date" },
       messages: [
         {
           role: "user",
@@ -77,27 +101,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             { type: "text", text: PROMPTS[docType] },
           ],
         },
-        // Prefill : force Claude à commencer sa réponse par `{` → JSON garanti
-        { role: "assistant", content: "{" },
       ],
     });
 
-    const textBlock = result.content.find((b: any) => b.type === "text") as { type: "text"; text: string } | undefined;
-    const raw = (textBlock?.text ?? "").trim();
-    // Le prefill `{` est mangé par l'API, on le remet au début
-    let candidate = raw.startsWith("{") ? raw : "{" + raw;
-    // Nettoyage éventuel des backticks
-    candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-    // Si Claude a ajouté du texte après le JSON, on tronque au dernier `}`
-    const lastBrace = candidate.lastIndexOf("}");
-    if (lastBrace > 0) candidate = candidate.slice(0, lastBrace + 1);
+    // Avec tool_choice forcé, la réponse contient un bloc tool_use avec l'input structuré
+    const toolUse = result.content.find((b: any) => b.type === "tool_use") as
+      | { type: "tool_use"; name: string; input: { date: string; confidence: string; rawDetected: string } }
+      | undefined;
 
-    let parsed: { date: string; confidence: string; rawDetected: string };
-    try {
-      parsed = JSON.parse(candidate);
-    } catch {
-      return res.status(502).json({ success: false, error: "Réponse Claude non JSON", raw });
+    if (!toolUse) {
+      return res.status(502).json({ success: false, error: "Claude n'a pas appelé l'outil renvoyer_date", raw: JSON.stringify(result.content) });
     }
+    const parsed = toolUse.input;
 
     const date = parsed.date && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date) ? parsed.date : null;
 
