@@ -77,19 +77,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             { type: "text", text: PROMPTS[docType] },
           ],
         },
+        // Prefill : force Claude à commencer sa réponse par `{` → JSON garanti
+        { role: "assistant", content: "{" },
       ],
     });
 
-    // Extraction du texte retourné (réponse en JSON pur)
     const textBlock = result.content.find((b: any) => b.type === "text") as { type: "text"; text: string } | undefined;
-    const raw = textBlock?.text?.trim() || "";
-
-    // Claude peut encadrer le JSON de ```json ... ``` : on nettoie
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    const raw = (textBlock?.text ?? "").trim();
+    // Le prefill `{` est mangé par l'API, on le remet au début
+    let candidate = raw.startsWith("{") ? raw : "{" + raw;
+    // Nettoyage éventuel des backticks
+    candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    // Si Claude a ajouté du texte après le JSON, on tronque au dernier `}`
+    const lastBrace = candidate.lastIndexOf("}");
+    if (lastBrace > 0) candidate = candidate.slice(0, lastBrace + 1);
 
     let parsed: { date: string; confidence: string; rawDetected: string };
     try {
-      parsed = JSON.parse(cleaned);
+      parsed = JSON.parse(candidate);
     } catch {
       return res.status(502).json({ success: false, error: "Réponse Claude non JSON", raw });
     }
