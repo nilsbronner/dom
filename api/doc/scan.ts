@@ -69,7 +69,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const result = await anthropic.messages.create({
       model: "claude-haiku-5-5",
       max_tokens: 300,
-      temperature: 0,
       messages: [
         {
           role: "user",
